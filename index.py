@@ -4,7 +4,7 @@ from pathlib import Path
 cmdroot = ["su", "-c"]
 imagefolder = "imagefolder"
 SCREEN = "/sdcard/screen.png"
-THRESHOLD = 0.85
+THRESHOLD = 0.60
 
 def run(sh, timeout=5):
     return subprocess.run(cmdroot + [sh], check=True, timeout=timeout)
@@ -17,7 +17,6 @@ def is_roblox_open():
     return "com.roblox.client" in out
 
 def load_templates(folder):
-    # เรียงตามชื่อไฟล์ เพื่อให้จัดลำดับปุ่มที่อยากให้เช็กก่อน-หลังได้
     tpls = {}
     for p in sorted(Path(folder).iterdir()):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg"}:
@@ -40,17 +39,14 @@ if __name__ == "__main__":
     first = next(iter(templates.values()))
     assert find_btn(first, first) == (first.shape[1] // 2, first.shape[0] // 2)
     print("loaded:", list(templates.keys()), flush=True)
-
+    if not is_roblox_open():
+        openroblox()
     while True:
         try:
-            if not is_roblox_open():
-                openroblox()
-                time.sleep(5)
-                continue
+            
             run(f"screencap -p {SCREEN}")
             screen = cv2.imread(SCREEN, 0)
             if screen is not None:
-                # shortcut: กดปุ่มแรกที่เจอแล้วเริ่มแคปจอใหม่, ถ้าต้องกดหลายปุ่มในเฟรมเดียวให้เอา break ออก
                 for name, tpl in templates.items():
                     pos = find_btn(screen, tpl)
                     if pos:
