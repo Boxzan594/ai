@@ -11,4 +11,7 @@ def is_roblox_running():
     return subprocess.run(cmdroot + ["pidof com.roblox.client"], capture_output=True).returncode == 0
 
 if __name__ == "__main__":
-    print("Is Runing : " + str(is_roblox_running()))
+    running = is_roblox_running()
+    print("Is Running:", running)
+    if not running:
+        openroblox()
