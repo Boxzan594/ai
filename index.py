@@ -6,4 +6,9 @@ def openroblox():
     cmd = cmdroot + ["am start -n com.roblox.client/.startup.LauncherAliasMain"]
     subprocess.run(cmd, check=True)
 
-openroblox()
+
+def is_roblox_running():
+    return subprocess.run(cmdroot + ["pidof com.roblox.client"], capture_output=True).returncode == 0
+
+if __name__ == "__main__":
+    print("Is Runing : " + str(is_roblox_running()))
