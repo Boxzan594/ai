@@ -1,63 +1,105 @@
-import subprocess, time, cv2
+import subprocess
+import time
 from pathlib import Path
 
-cmdroot = ["su", "-c"]
-imagefolder = "imagefolder"
-SCREEN = "/sdcard/screen.png"
-THRESHOLD = 0.60
+import cv2
+import numpy as np
 
-def run(sh, timeout=5):
-    return subprocess.run(cmdroot + [sh], check=True, timeout=timeout)
+ROOT_CMD = ["su", "-c"]
+IMAGE_FOLDER = "imagefolder"
+THRESHOLD = 0.75  # ปรับลงได้ถ้าหาปุ่มไม่เจอ แต่ต่ำกว่า 0.65 เสี่ยงกดพลาด
 
-def openroblox():
-    run("am start -n com.roblox.client/.startup.LauncherAliasMain")
+
+def run_shell(command, timeout=5):
+    return subprocess.run(ROOT_CMD + [command], check=True, timeout=timeout)
+
+
+def open_roblox():
+    run_shell("am start -n com.roblox.client/.startup.LauncherAliasMain")
+
 
 def is_roblox_open():
-    out = subprocess.run(cmdroot + ["dumpsys window | grep mCurrentFocus"], capture_output=True, text=True, timeout=5).stdout
-    return "com.roblox.client" in out
+    result = subprocess.run(
+        ROOT_CMD + ["dumpsys window | grep mCurrentFocus"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return "com.roblox.client" in result.stdout
+
 
 def load_templates(folder):
-    tpls = {}
-    for p in sorted(Path(folder).iterdir()):
-        if p.suffix.lower() in {".png", ".jpg", ".jpeg"}:
-            img = cv2.imread(str(p), 0)
-            if img is not None:
-                tpls[p.stem] = img
-    assert tpls, f"ไม่พบไฟล์ภาพใน {folder}"
-    return tpls
+    templates = {}
+    for file in sorted(Path(folder).iterdir()):
+        if file.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+            continue
+        image = cv2.imread(str(file), cv2.IMREAD_GRAYSCALE)
+        if image is not None:
+            templates[file.stem] = image
+    assert templates, f"ไม่พบไฟล์ภาพใน {folder}"
+    return templates
 
-def find_btn(screen, tpl):
-    res = cv2.matchTemplate(screen, tpl, cv2.TM_CCOEFF_NORMED)
-    _, score, _, (x, y) = cv2.minMaxLoc(res)
+
+def capture_screen():
+    # shortcut: ยังใช้ PNG ผ่าน stdout, ถ้าเกมหนักจนช้าเกิน 2 วิค่อยเปลี่ยนเป็น screencap แบบ raw
+    result = subprocess.run(
+        ROOT_CMD + ["screencap -p"],
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    if not result.stdout:
+        return None
+    buffer = np.frombuffer(result.stdout, dtype=np.uint8)
+    return cv2.imdecode(buffer, cv2.IMREAD_GRAYSCALE)
+
+
+def find_button(screen, template):
+    # ข้ามรูปที่ใหญ่กว่าหน้าจอ เพื่อไม่ให้ matchTemplate โยน error
+    if template.shape[0] > screen.shape[0] or template.shape[1] > screen.shape[1]:
+        return None
+    result = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (x, y) = cv2.minMaxLoc(result)
     if score < THRESHOLD:
         return None
-    h, w = tpl.shape[:2]
-    return x + w // 2, y + h // 2
+    height, width = template.shape
+    return x + width // 2, y + height // 2, score
+
+
+def run_one_round(templates):
+    if not is_roblox_open():
+        open_roblox()
+        time.sleep(5)
+        return
+
+    screen = capture_screen()
+    if screen is None:
+        return
+
+    for name, template in templates.items():
+        match = find_button(screen, template)
+        if match is not None:
+            x, y, score = match
+            run_shell(f"input tap {x} {y}")
+            print(f"tapped {name}: ({x}, {y}) score={score:.2f}", flush=True)
+            time.sleep(1)
+            return
+
 
 if __name__ == "__main__":
-    templates = load_templates(imagefolder)
-    first = next(iter(templates.values()))
-    assert find_btn(first, first) == (first.shape[1] // 2, first.shape[0] // 2)
+    templates = load_templates(IMAGE_FOLDER)
+    sample = next(iter(templates.values()))
+    check = find_button(sample, sample)
+    assert check is not None and check[:2] == (sample.shape[1] // 2, sample.shape[0] // 2)
     print("loaded:", list(templates.keys()), flush=True)
-    if not is_roblox_open():
-        openroblox()
+
     while True:
         try:
-            
-            run(f"screencap -p {SCREEN}")
-            screen = cv2.imread(SCREEN, 0)
-            if screen is not None:
-                for name, tpl in templates.items():
-                    pos = find_btn(screen, tpl)
-                    if pos:
-                        run(f"input tap {pos[0]} {pos[1]}")
-                        print(f"tapped {name}: {pos}", flush=True)
-                        time.sleep(1)  # พักเพิ่ม 1 วิ (รวมเป็น 2 วิ) รอหน้าจอเปลี่ยน
-                        break
+            run_one_round(templates)
         except KeyboardInterrupt:
             break
-        except Exception as e:
-            print(f"[err] {type(e).__name__}: {e}", flush=True)
+        except Exception as err:
+            print(f"[err] {type(err).__name__}: {err}", flush=True)
             time.sleep(5)
             continue
         time.sleep(1)
